@@ -1,0 +1,12 @@
+node_modules
+dist
+dev-dist
+.wrangler
+.dev.vars
+*.local
+*.tsbuildinfo
+.DS_Store
+# ห้าม commit ข้อมูลผู้ตอบจริง
+/data-private/
+*.responses.csv
+*.responses.xlsx
