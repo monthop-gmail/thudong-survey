@@ -36,7 +36,7 @@ export default function TrendTab({ trend }: { trend: Trend }) {
             <LineChart data={lineData} margin={{ top: 8, right: 16, left: -12, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e5e2da" />
               <XAxis dataKey="name" tick={{ fontSize: 13 }} />
-              <YAxis domain={[lo, hi]} tick={{ fontSize: 12 }} tickFormatter={(v) => Number(v).toFixed(1)} />
+              <YAxis domain={[lo, hi]} tick={{ fontSize: 12 }} tickFormatter={(v) => Number(v).toFixed(2)} />
               <Tooltip />
               <Legend wrapperStyle={{ fontSize: 13 }} />
               {trend.sections.map((s, i) => (

@@ -142,8 +142,7 @@ export default function App() {
     }
     setBusy(true);
     try {
-      const profile = DEFAULT_PROFILE;
-      const { grid, sheetName } = await readFileToGrid(pendingFile, profile);
+      const { grid, profile, sheetName } = await readFileToGrid(pendingFile);
       const parsed = parseGrid(grid, profile);
       const existing = cohorts.find((c) => c.name === name);
       if (existing && !window.confirm(`มีรุ่น "${name}" อยู่แล้ว ต้องการแทนที่ข้อมูลเดิมหรือไม่ (การตั้งค่ายอดรายชื่อจะคงไว้)`)) return;
@@ -161,7 +160,7 @@ export default function App() {
       };
       await saveCohort(next);
       await reload(next.id);
-      setMessage({ tone: 'ok', text: `นำเข้ารุ่น ${name} แล้ว ${parsed.rows.length} แถว — กรอกยอดรายชื่อตั้งต้นในแท็บสรุปภาพรวมเพื่อคำนวณอัตราการตอบกลับ`, details: parsed.warnings });
+      setMessage({ tone: 'ok', text: `นำเข้ารุ่น ${name} แล้ว ${parsed.rows.length} แถว — กรอกยอดรายชื่อตั้งต้นในแท็บสรุปภาพรวมเพื่อคำนวณอัตราการตอบกลับ`, details: [...(profile.id === DEFAULT_PROFILE.id ? [] : [`ตรวจพบฟอร์มรุ่นเก่า: ${profile.name}`]), ...parsed.warnings] });
       setPendingFile(null);
       setPendingName('');
       setImportOpen(false);
@@ -230,7 +229,7 @@ export default function App() {
   };
 
   const importPanel = (
-    <Card title="นำเข้าข้อมูล" hint="ไฟล์ผลตอบกลับจาก Google Forms / Google Sheets (.csv หรือ .xlsx) โครงสร้างมาตรฐาน 32 คอลัมน์ ไฟล์ถูกประมวลผลในเบราว์เซอร์นี้เท่านั้น ไม่ถูกส่งออกไปที่ใด">
+    <Card title="นำเข้าข้อมูล" hint="ไฟล์ผลตอบกลับจาก Google Forms / Google Sheets (.csv หรือ .xlsx) ระบบตรวจให้เองว่าเป็นฟอร์มรุ่นใด (65, 66/1 หรือมาตรฐาน 32 คอลัมน์) ไฟล์ถูกประมวลผลในเบราว์เซอร์นี้เท่านั้น ไม่ถูกส่งออกไปที่ใด">
       <div className="grid gap-3 sm:grid-cols-[2fr_1fr_auto] sm:items-end">
         <Field label="ไฟล์ผลตอบกลับ">
           <input ref={fileRef} className={inputClass} type="file" accept=".csv,.xlsx" onChange={(e) => onPickFile(e.target.files?.[0])} />
@@ -324,6 +323,7 @@ export default function App() {
               <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
                 <span>ไฟล์: {cohort.sourceName}</span>
                 {cohort.isSample && <Badge tone="warn">ข้อมูลตัวอย่างสังเคราะห์</Badge>}
+                {cohort.profileId !== DEFAULT_PROFILE.id && <Badge>{getProfile(cohort.profileId).name}</Badge>}
                 <span className="ml-auto">
                   <Button variant="danger" onClick={removeCohort}>ลบรุ่นนี้</Button>
                 </span>

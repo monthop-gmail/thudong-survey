@@ -114,11 +114,53 @@ export const WP_THUDONG_32: FormProfile = {
   suggestionIdx: 31,
 };
 
-export const PROFILES: Record<string, FormProfile> = {
-  [WP_THUDONG_32.id]: WP_THUDONG_32,
+const section = (id: string) => WP_THUDONG_32.sections.find((s) => s.id === id)!;
+
+/** สร้างหมวดจากหมวดมาตรฐาน โดยย้ายไปเริ่มที่คอลัมน์ใหม่ (ข้อและ key เหมือนเดิม) */
+function sectionAt(id: string, startIdx: number): ProfileSection {
+  const base = section(id);
+  return { ...base, items: base.items.map((it, i) => ({ ...it, idx: startIdx + i })) };
+}
+
+/**
+ * ฟอร์มรุ่น 66/1 (ก.ค. 2566): ข้อเดียวกับฟอร์มมาตรฐานแต่เรียงคอลัมน์ต่างกัน
+ * มีคอลัมน์ Score ต่อจากประทับเวลา และมีคำถามปลายเปิด 3.1, 3.2 เพิ่ม
+ */
+export const WP_THUDONG_66_1: FormProfile = {
+  id: 'wp-thudong-66-1',
+  name: 'แบบสอบถามรุ่น 66/1 (หมวดความพึงพอใจมาก่อน มีคอลัมน์ Score)',
+  minColumns: 35,
+  timestampIdx: 0,
+  statusIdx: 2,
+  sections: [sectionAt('knowledge', 19), sectionAt('virtue', 27), sectionAt('activity', 3), sectionAt('facility', 9)],
+  commentIdx: [17, 18, 26, 34],
+  impressionIdx: 15,
+  suggestionIdx: 16,
 };
 
+/** ฟอร์มรุ่น 65 (ธ.ค. 2565): มีเฉพาะความพึงพอใจ 12 ข้อ ยังไม่มีหมวดความรู้และคุณธรรม */
+export const WP_THUDONG_65: FormProfile = {
+  id: 'wp-thudong-65',
+  name: 'แบบสอบถามรุ่น 65 (เฉพาะความพึงพอใจ 12 ข้อ)',
+  minColumns: 16,
+  timestampIdx: 0,
+  statusIdx: 1,
+  sections: [sectionAt('activity', 2), sectionAt('facility', 8)],
+  commentIdx: [],
+  impressionIdx: 14,
+  suggestionIdx: 15,
+};
+
+/** เรียงจากฟอร์มที่กว้างที่สุด ใช้เป็นลำดับตัดสินเมื่อคะแนนตรวจจับเท่ากัน */
+export const PROFILE_LIST: FormProfile[] = [WP_THUDONG_66_1, WP_THUDONG_32, WP_THUDONG_65];
+
+export const PROFILES: Record<string, FormProfile> = Object.fromEntries(PROFILE_LIST.map((p) => [p.id, p]));
+
 export const DEFAULT_PROFILE = WP_THUDONG_32;
+
+/** ลำดับหมวดมาตรฐาน ใช้เรียงผลเมื่อเทียบข้ามฟอร์ม */
+export const SECTION_ORDER = WP_THUDONG_32.sections.map((s) => s.id);
+export const ITEM_ORDER = WP_THUDONG_32.sections.flatMap((s) => s.items.map((i) => i.key));
 
 export function getProfile(id: string): FormProfile {
   return PROFILES[id] ?? DEFAULT_PROFILE;

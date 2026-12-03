@@ -26,8 +26,15 @@ export default function OverviewTab({ cohort, analysis: a, onUpdate }: Props) {
   const chartData = a.sections.map((s) => ({ name: s.section.shortTitle, mean: s.grandMean !== null ? Number(s.grandMean.toFixed(2)) : 0 }));
   const noPopulation = a.populationTotal === 0;
 
+  const missing = ['knowledge', 'virtue'].filter((id) => !a.sections.some((s) => s.section.id === id));
+
   return (
     <div className="grid gap-4">
+      {missing.length > 0 && (
+        <Notice tone="warn" title="รุ่นนี้ใช้แบบสอบถามรุ่นเก่า">
+          ฟอร์มของรุ่นนี้ไม่มีหมวดความรู้ธรรมะและหมวดคุณธรรม จึงมีคะแนนเฉพาะด้านกิจกรรมและด้านการจัดการ หน้าแนวโน้มจะเว้นว่างสองหมวดนั้นไว้สำหรับรุ่นนี้
+        </Notice>
+      )}
       <Card title="ตั้งค่าประจำรุ่น" hint="ยอดรายชื่อตั้งต้นใช้คำนวณอัตราการตอบกลับจริง ใส่ 0 ได้ถ้ารุ่นนั้นไม่มีกลุ่มดังกล่าว">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Field label="ชื่อรุ่น">
@@ -119,7 +126,7 @@ export default function OverviewTab({ cohort, analysis: a, onUpdate }: Props) {
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="คะแนนเฉลี่ย 4 ด้าน (เต็ม 5.00)">
+        <Card title={`คะแนนเฉลี่ย ${a.sections.length} ด้าน (เต็ม 5.00)`}>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData} margin={{ top: 20, right: 8, left: -16, bottom: 0 }}>
