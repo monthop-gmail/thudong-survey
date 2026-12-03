@@ -1,5 +1,5 @@
 import { normalizeThaiText } from './normalize';
-import type { FormProfile, Scale } from './profiles';
+import { PROFILE_LIST, type FormProfile, type Scale } from './profiles';
 import type { ResponseRow, Status } from './types';
 
 export class ImportError extends Error {}
@@ -59,8 +59,13 @@ function fixYear(y: number): number {
   return y > 2400 ? y - 543 : y;
 }
 
-/** รองรับ `YYYY-MM-DD HH:mm:ss`, `DD/MM/YYYY, H:mm:ss` และค่า Date จากไฟล์ Excel */
-export function parseTimestamp(cell: unknown): string | null {
+export type SlashOrder = 'dmy' | 'mdy';
+
+/**
+ * รองรับ `YYYY-MM-DD HH:mm:ss`, วันที่แบบมีทับ และค่า Date จากไฟล์ Excel
+ * วันที่แบบมีทับมีสองแบบตามภาษาของ Google Sheets: ไทย `DD/MM/YYYY, H:mm:ss` และอังกฤษ `M/D/YYYY H:mm:ss`
+ */
+export function parseTimestamp(cell: unknown, order: SlashOrder = 'dmy'): string | null {
   if (cell instanceof Date) return Number.isNaN(cell.getTime()) ? null : formatIso(cell);
   const s = cellToString(cell);
   if (!s) return null;
@@ -70,9 +75,30 @@ export function parseTimestamp(cell: unknown): string | null {
   }
   m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:,?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
   if (m) {
-    return `${fixYear(+m[3])}-${pad(+m[2])}-${pad(+m[1])}T${pad(+(m[4] ?? 0))}:${pad(+(m[5] ?? 0))}:${pad(+(m[6] ?? 0))}`;
+    const [day, month] = order === 'dmy' ? [+m[1], +m[2]] : [+m[2], +m[1]];
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    return `${fixYear(+m[3])}-${pad(month)}-${pad(day)}T${pad(+(m[4] ?? 0))}:${pad(+(m[5] ?? 0))}:${pad(+(m[6] ?? 0))}`;
   }
   return null;
+}
+
+/**
+ * ตัดสินว่าวันที่แบบมีทับของทั้งไฟล์เป็น วัน/เดือน หรือ เดือน/วัน
+ * ดูจากค่าที่เกิน 12 ก่อน ถ้าตัดสินไม่ได้ใช้เครื่องหมายจุลภาค (ไฟล์ภาษาไทยมี ไฟล์ภาษาอังกฤษไม่มี)
+ */
+export function detectSlashOrder(cells: unknown[]): SlashOrder {
+  let comma = 0;
+  let plain = 0;
+  for (const c of cells) {
+    if (typeof c !== 'string') continue;
+    const m = c.trim().match(/^(\d{1,2})\/(\d{1,2})\/\d{4}(,?)/);
+    if (!m) continue;
+    if (+m[1] > 12) return 'dmy';
+    if (+m[2] > 12) return 'mdy';
+    if (m[3]) comma++;
+    else plain++;
+  }
+  return plain > comma ? 'mdy' : 'dmy';
 }
 
 const TH_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
@@ -112,6 +138,7 @@ export function parseGrid(grid: unknown[][], profile: FormProfile): ParseResult 
   const hasHeader =
     parseStatus(first[profile.statusIdx]) === 'unknown' && parseTimestamp(first[profile.timestampIdx]) === null;
   const body = hasHeader ? indexed.slice(1) : indexed;
+  const order = detectSlashOrder(body.map((r) => r.cells[profile.timestampIdx]));
 
   const scoreCols = new Map<number, Scale>();
   for (const sec of profile.sections) for (const it of sec.items) scoreCols.set(it.idx, sec.scale);
@@ -135,7 +162,7 @@ export function parseGrid(grid: unknown[][], profile: FormProfile): ParseResult 
     rows.push({
       row,
       timestamp: cellToString(cells[profile.timestampIdx]),
-      iso: parseTimestamp(cells[profile.timestampIdx]),
+      iso: parseTimestamp(cells[profile.timestampIdx], order),
       status,
       statusRaw,
       scores,
@@ -146,9 +173,6 @@ export function parseGrid(grid: unknown[][], profile: FormProfile): ParseResult 
   }
 
   if (rows.length === 0) throw new ImportError('ไฟล์มีแต่หัวตาราง ไม่มีแถวคำตอบ');
-  if (columnCount > profile.minColumns) {
-    warnings.push(`ไฟล์มี ${columnCount} คอลัมน์ ระบบอ่านเฉพาะ ${profile.minColumns} คอลัมน์แรกตามโครงสร้างมาตรฐาน`);
-  }
   if (unknownStatus > 0) warnings.push(`มี ${unknownStatus} แถวที่อ่านสถานะผู้ตอบไม่ออก (นับเฉพาะในภาพรวม)`);
   if (unreadable > 0) warnings.push(`มี ${unreadable} ช่องคะแนนที่อ่านค่าไม่ออกและถูกข้าม`);
 
@@ -160,12 +184,83 @@ export interface SheetData {
   data: unknown[][];
 }
 
-/** เลือกแผ่นงานหลัก: แผ่นแรกที่มีจำนวนคอลัมน์ถึงเกณฑ์ (ข้าม Pivot และแผ่นสรุปย่อย) */
-export function pickSheet(sheets: SheetData[], profile: FormProfile): SheetData {
-  const width = (s: SheetData) => s.data.slice(0, 5).reduce((m, r) => Math.max(m, (r ?? []).length), 0);
-  const exact = sheets.find((s) => width(s) === profile.minColumns);
-  if (exact) return exact;
-  const wide = sheets.find((s) => width(s) >= profile.minColumns);
-  if (wide) return wide;
-  throw new ImportError(`ไม่พบแผ่นงานที่มีอย่างน้อย ${profile.minColumns} คอลัมน์ในไฟล์นี้`);
+const SAMPLE_ROWS = 60;
+const MIN_CONFIDENCE = 0.6;
+
+/** คำตอบตรงกับมาตรวัดของหมวดนั้นหรือไม่ (ความพึงพอใจขึ้นต้นด้วย "พอใจ", ระดับความรู้/คุณธรรมไม่มี) */
+function matchesScale(cell: unknown, scale: Scale): boolean {
+  if (parseLikert(cell) === null) return false;
+  if (typeof cell === 'number' || /^[1-5]$/.test(cellToString(cell))) return true;
+  const satisfied = normalizeThaiText(cellToString(cell)).includes('พอใจ');
+  return scale === 'satisfaction' ? satisfied : !satisfied;
+}
+
+/**
+ * ให้คะแนน 0–1 ว่าตารางนี้ตรงกับโปรไฟล์เพียงใด โดยดูจากเนื้อหา ไม่ดูชื่อหัวตาราง:
+ * คอลัมน์สถานะอ่านออก, คอลัมน์คะแนนตรงมาตรวัด, คอลัมน์ข้อความไม่ใช่คำตอบมาตรวัด
+ */
+export function profileScore(grid: unknown[][], profile: FormProfile): number {
+  const rows = grid.filter((r) => r && !isEmptyRow(r));
+  const width = rows.slice(0, 5).reduce((m, r) => Math.max(m, r.length), 0);
+  if (width < profile.minColumns) return 0;
+  const sample = rows.slice(0, SAMPLE_ROWS + 1);
+  let statusOk = 0;
+  let scoreCells = 0;
+  let scoreOk = 0;
+  let textCells = 0;
+  let textLikert = 0;
+  let body = 0;
+  for (const r of sample) {
+    if (parseStatus(r[profile.statusIdx]) === 'unknown') continue;
+    statusOk++;
+    body++;
+    for (const sec of profile.sections) {
+      for (const it of sec.items) {
+        if (cellToString(r[it.idx]) === '') continue;
+        scoreCells++;
+        if (matchesScale(r[it.idx], sec.scale)) scoreOk++;
+      }
+    }
+    for (const idx of [profile.impressionIdx, profile.suggestionIdx]) {
+      if (cellToString(r[idx]) === '') continue;
+      textCells++;
+      if (parseLikert(r[idx]) !== null) textLikert++;
+    }
+  }
+  if (body === 0 || scoreCells === 0) return 0;
+  // แถวแรกอาจเป็นหัวตาราง จึงไม่นับเป็นแถวที่ควรอ่านสถานะได้
+  const statusRate = statusOk / Math.max(sample.length - 1, 1);
+  const textPenalty = textCells ? textLikert / textCells : 0;
+  return Math.min(statusRate, 1) * (scoreOk / scoreCells) * (1 - textPenalty);
+}
+
+/** หาโปรไฟล์ที่ตรงกับตารางที่สุด คืน null ถ้าไม่มีโปรไฟล์ใดมั่นใจพอ */
+export function detectProfile(grid: unknown[][], profiles: FormProfile[] = PROFILE_LIST): FormProfile | null {
+  let best: FormProfile | null = null;
+  let bestScore = 0;
+  for (const p of profiles) {
+    const sc = profileScore(grid, p);
+    if (sc > bestScore) {
+      best = p;
+      bestScore = sc;
+    }
+  }
+  return bestScore >= MIN_CONFIDENCE ? best : null;
+}
+
+const UNKNOWN_FORM = 'ไม่พบโครงสร้างแบบสอบถามที่ระบบรู้จักในไฟล์นี้ ตรวจว่าเป็นไฟล์ผลตอบกลับแบบสอบถามสอบภาคสนามธุดงค์ และมีคอลัมน์สถานะผู้ตอบกับคะแนนครบ';
+
+/** เลือกแผ่นงานหลักและโปรไฟล์: แผ่นแรกที่ตรงกับโปรไฟล์ใดโปรไฟล์หนึ่ง (ข้าม Pivot และแผ่นสรุปย่อย) */
+export function pickSheet(sheets: SheetData[], profiles: FormProfile[] = PROFILE_LIST): { sheet: SheetData; profile: FormProfile } {
+  for (const sheet of sheets) {
+    const profile = detectProfile(sheet.data, profiles);
+    if (profile) return { sheet, profile };
+  }
+  throw new ImportError(UNKNOWN_FORM);
+}
+
+export function detectProfileOrThrow(grid: unknown[][]): FormProfile {
+  const profile = detectProfile(grid);
+  if (!profile) throw new ImportError(UNKNOWN_FORM);
+  return profile;
 }

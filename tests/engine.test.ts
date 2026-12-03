@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { analyzeCohort } from '../src/engine/analyze';
 import { classifySuggestion, matchDepts, matchIssues, matchRedFlags } from '../src/engine/classify';
 import { normalizeThaiText } from '../src/engine/normalize';
-import { ImportError, parseGrid, parseLikert, parseStatus, parseTimestamp, pickSheet } from '../src/engine/parse';
-import { WP_THUDONG_32 as P } from '../src/engine/profiles';
+import { detectProfile, detectSlashOrder, ImportError, parseGrid, parseLikert, parseStatus, parseTimestamp, pickSheet } from '../src/engine/parse';
+import { WP_THUDONG_32 as P, WP_THUDONG_65, WP_THUDONG_66_1, type FormProfile } from '../src/engine/profiles';
 import { buildActionPlan, buildAgendaText, buildFullMarkdown, buildSlides, EMPTY_AGENDA_META } from '../src/engine/report';
 import { generateSampleGrid, SAMPLE_SPECS } from '../src/engine/sample';
 import { itemStats, round } from '../src/engine/stats';
@@ -116,8 +116,10 @@ describe('parseGrid', () => {
     const main = { sheet: 'การตอบแบบฟอร์ม 1', data: [HEADER, row('คณะทำงาน')] };
     const pivot = { sheet: 'Pivot Table 1', data: [['a', 'b']] };
     const tagged = { sheet: '4_1', data: [[...HEADER, 'tags', 'ฝ่าย']] };
-    expect(pickSheet([pivot, tagged, main], P).sheet).toBe('การตอบแบบฟอร์ม 1');
-    expect(() => pickSheet([pivot], P)).toThrow(ImportError);
+    const picked = pickSheet([pivot, tagged, main]);
+    expect(picked.sheet.sheet).toBe('การตอบแบบฟอร์ม 1');
+    expect(picked.profile.id).toBe(P.id);
+    expect(() => pickSheet([pivot])).toThrow(ImportError);
   });
 });
 
@@ -292,5 +294,105 @@ describe('ข้อมูลตัวอย่างสังเคราะห�
     expect(md).toContain('## ส่วนที่ 5: โครงร่างสไลด์นำเสนอ');
     expect(md).toContain('| ฝ่ายงาน | จำนวน | ร้อยละ |');
     expect(a.redFlags.some((f) => f.id === 'food_safety')).toBe(true);
+  });
+});
+
+/** สร้างตารางดิบตามโปรไฟล์ใดก็ได้ (หัวตาราง + แถวคำตอบ) */
+function gridFor(profile: FormProfile, people: { status: string; score: number; suggestion?: string }[], ts = (i: number) => `12/${11 + (i % 2)}/2023 8:${String(10 + i).padStart(2, '0')}:47`): string[][] {
+  const LEVEL = ['น้อยที่สุด', 'น้อย', 'ปานกลาง', 'มาก', 'มากที่สุด'];
+  const width = profile.minColumns + 3;
+  const header: string[] = new Array(width).fill('');
+  header[profile.timestampIdx] = 'Timestamp';
+  header[profile.statusIdx] = 'โปรดระบุสถานะของท่าน';
+  for (const s of profile.sections) for (const it of s.items) header[it.idx] = it.label;
+  header[profile.impressionIdx] = 'สิ่งที่ประทับใจมากที่สุด';
+  header[profile.suggestionIdx] = 'สิ่งที่ควรปรับปรุง/ข้อเสนอแนะ';
+  const rows = people.map((p, i) => {
+    const r: string[] = new Array(width).fill('');
+    r[profile.timestampIdx] = ts(i);
+    r[profile.statusIdx] = p.status;
+    for (const s of profile.sections) {
+      if (s.audience === 'student' && p.status !== 'นักศึกษาสอบภาคสนาม') continue;
+      for (const it of s.items) r[it.idx] = (s.scale === 'satisfaction' ? 'พอใจ' : '') + LEVEL[p.score - 1];
+    }
+    r[profile.impressionIdx] = i % 2 ? 'พี่เลี้ยงดูแลดี' : '';
+    r[profile.suggestionIdx] = p.suggestion ?? '';
+    return r;
+  });
+  return [header, ...rows];
+}
+
+const PEOPLE = [
+  { status: 'นักศึกษาสอบภาคสนาม', score: 5, suggestion: 'ห้องน้ำไม่พอ' },
+  { status: 'นักศึกษาสอบภาคสนาม', score: 4 },
+  { status: 'นักศึกษาสอบภาคสนาม', score: 3, suggestion: 'ไม่มี' },
+  { status: 'คณะทำงาน', score: 4 },
+  { status: 'ผู้เข้าร่วมงาน/สังเกตุการณ์', score: 2 },
+];
+
+describe('ฟอร์มรุ่นเก่า (65, 66/1) และการตรวจจับโปรไฟล์', () => {
+  const g32 = gridFor(P, PEOPLE);
+  const g661 = gridFor(WP_THUDONG_66_1, PEOPLE);
+  const g65 = gridFor(WP_THUDONG_65, PEOPLE);
+
+  it('ตรวจจับโปรไฟล์จากเนื้อหาได้ถูกทั้งสามฟอร์ม', () => {
+    expect(detectProfile(g32)?.id).toBe(P.id);
+    expect(detectProfile(g661)?.id).toBe(WP_THUDONG_66_1.id);
+    expect(detectProfile(g65)?.id).toBe(WP_THUDONG_65.id);
+    expect(detectProfile([['a', 'b', 'c'], ['1', '2', '3']])).toBeNull();
+  });
+
+  it('ไฟล์ 66/2 ที่มีคอลัมน์ว่างต่อท้ายยังเป็นฟอร์มมาตรฐาน', () => {
+    const wide = g32.map((r) => [...r, '', '', '']);
+    expect(detectProfile(wide)?.id).toBe(P.id);
+  });
+
+  it('ข้อมูลตัวอย่างสังเคราะห์ถูกตรวจเป็นฟอร์มมาตรฐาน', () => {
+    for (const spec of SAMPLE_SPECS) expect(detectProfile(generateSampleGrid(spec))?.id).toBe(P.id);
+  });
+
+  it('ฟอร์ม 66/1 เรียงคอลัมน์ต่างกันแต่ได้ผลเท่าฟอร์มมาตรฐาน', () => {
+    const analyze = (grid: string[][], profile: FormProfile) => {
+      const parsed = parseGrid(grid, profile);
+      return analyzeCohort({ id: 'x', name: 'x', dateRange: '', profileId: profile.id, sourceName: '', importedAt: '', settings: { population: { student: 0, staff: 0, observer: 0 }, anomalyMode: 'keep_overall' }, rows: parsed.rows }, profile);
+    };
+    const a = analyze(g32, P);
+    const b = analyze(g661, WP_THUDONG_66_1);
+    expect(b.counts).toEqual(a.counts);
+    const mean = (x: typeof a, id: string) => x.sections.find((s) => s.section.id === id)!.grandMean;
+    for (const id of ['knowledge', 'virtue', 'activity', 'facility']) expect(mean(b, id)).toBeCloseTo(mean(a, id)!, 10);
+    expect(mean(b, 'knowledge')).toBe(4);
+    expect(mean(b, 'activity')).toBeCloseTo(3.6, 10);
+    expect(b.suggestions.constructive).toBe(1);
+  });
+
+  it('ฟอร์ม 65 มีเฉพาะความพึงพอใจ และเทียบแนวโน้มกับรุ่นอื่นได้ตามข้อที่ตรงกัน', () => {
+    const mk = (name: string, grid: string[][], profile: FormProfile) => {
+      const parsed = parseGrid(grid, profile);
+      return analyzeCohort({ id: name, name, dateRange: parsed.dateRange, profileId: profile.id, sourceName: '', importedAt: '', settings: { population: { student: 0, staff: 0, observer: 0 }, anomalyMode: 'keep_overall' }, rows: parsed.rows }, profile);
+    };
+    const a65 = mk('65', g65, WP_THUDONG_65);
+    expect(a65.sections.map((s) => s.section.id)).toEqual(['activity', 'facility']);
+    expect(a65.total).toBe(5);
+    const trend = computeTrend([mk('67/1', g32, P), a65, mk('66/1', g661, WP_THUDONG_66_1)]);
+    expect(trend.cohorts.map((c) => c.name)).toEqual(['65', '66/1', '67/1']);
+    // เรียงหมวดตามฟอร์มมาตรฐาน แม้รุ่นแรกจะไม่มีหมวดความรู้
+    expect(trend.sections.map((s) => s.sectionId)).toEqual(['knowledge', 'virtue', 'activity', 'facility']);
+    expect(trend.sections[0].values[0]).toBeNull();
+    expect(trend.sections[0].values[1]).toBe(4);
+    expect(trend.items).toHaveLength(26);
+    expect(trend.items[0].key).toBe('k1');
+    const a1 = trend.items.find((i) => i.key === 'a1')!;
+    expect(a1.values.every((v) => v !== null)).toBe(true);
+    expect(a1.deltaFirst).toBeCloseTo(0, 10);
+  });
+
+  it('วันที่แบบอังกฤษ เดือน/วัน/ปี ถูกอ่านไม่สลับวันกับเดือน', () => {
+    expect(detectSlashOrder(['12/11/2023 8:37:47', '12/5/2023 9:00:00'])).toBe('mdy');
+    expect(detectSlashOrder(['7/30/2023 9:48:33'])).toBe('mdy');
+    expect(detectSlashOrder(['29/11/2026, 10:40:35'])).toBe('dmy');
+    expect(detectSlashOrder(['05/12/2025, 9:00:00', '06/12/2025, 9:00:00'])).toBe('dmy');
+    expect(parseTimestamp('12/11/2023 8:37:47', 'mdy')).toBe('2023-12-11T08:37:47');
+    expect(parseGrid(g661, WP_THUDONG_66_1).dateRange).toBe('11–12 ธ.ค. 2566');
   });
 });

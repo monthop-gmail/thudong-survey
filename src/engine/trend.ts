@@ -1,4 +1,5 @@
 import type { CohortAnalysis } from './analyze';
+import { ITEM_ORDER, SECTION_ORDER } from './profiles';
 import { CHRONIC_MIN_STREAK, CHRONIC_THRESHOLD_PCT, ISSUE_RULES } from './rules';
 
 /** คีย์เรียงลำดับรุ่นจากชื่อ เช่น "66/2" → 66.2, "65" → 65 */
@@ -67,12 +68,17 @@ export function computeTrend(analyses: CohortAnalysis[]): Trend {
     }
   }
 
-  const sections: TrendRow[] = [...sectionMeta].map(([id, meta]) => {
+  // เรียงตามฟอร์มมาตรฐาน ไม่ขึ้นกับว่ารุ่นแรกใช้ฟอร์มใด
+  const rank = (order: string[], k: string) => (order.indexOf(k) === -1 ? order.length : order.indexOf(k));
+  const sectionEntries = [...sectionMeta].sort((a, b) => rank(SECTION_ORDER, a[0]) - rank(SECTION_ORDER, b[0]));
+  const itemEntries = [...itemMeta].sort((a, b) => rank(ITEM_ORDER, a[0]) - rank(ITEM_ORDER, b[0]));
+
+  const sections: TrendRow[] = sectionEntries.map(([id, meta]) => {
     const values = sorted.map((a) => a.sections.find((s) => s.section.id === id)?.grandMean ?? null);
     return { key: id, sectionId: id, sectionTitle: meta.title, label: meta.title, values, ...deltas(values) };
   });
 
-  const items: TrendRow[] = [...itemMeta].map(([key, meta]) => {
+  const items: TrendRow[] = itemEntries.map(([key, meta]) => {
     const values = sorted.map((a) => {
       for (const s of a.sections) {
         const hit = s.items.find((i) => i.item.key === key);
